@@ -11,8 +11,8 @@ extern "C" {
 /*
  * Pines diferenciales del bus.
  */
-#define BUS_PIN_P 2u
-#define BUS_PIN_N 3u
+#define BUS_PIN_P 4u
+#define BUS_PIN_N 5u
 
 /*
  * Tiempo de bit actual.

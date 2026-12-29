@@ -18,11 +18,21 @@
  * ============================================================
  */
 
-#define TEST_TRANSACTIONS           12u
+#define TEST_TRANSACTIONS 18u
 #define TEST_RT_ADDRESS 7u
-static const unsigned test_rt[6]={TEST_RT_ADDRESS,20u,TEST_RT_ADDRESS,0u,TEST_RT_ADDRESS,30u};
-static const unsigned test_sa[6]={1u,5u,15u,18u,30u,30u};
-static const unsigned test_wc[6]={1u,4u,8u,16u,32u,32u};
+#define BROADCAST_ADDRESS 31u
+#define EXPECTED_REPLIES 9u
+#define EXPECTED_FOREIGN 6u
+#define EXPECTED_BROADCAST 3u
+/* Los primeros 12 comandos son exactamente los del ensayo anterior.
+ * Los 6 ultimos: broadcast receive + consulta individual de recuperacion. */
+static const unsigned test_rt[9]={TEST_RT_ADDRESS,20u,TEST_RT_ADDRESS,0u,TEST_RT_ADDRESS,30u,BROADCAST_ADDRESS,BROADCAST_ADDRESS,BROADCAST_ADDRESS};
+static const unsigned test_sa[9]={1u,5u,15u,18u,30u,30u,1u,15u,30u};
+static const unsigned test_wc[9]={1u,4u,8u,16u,32u,32u,1u,8u,32u};
+static unsigned scheduled_rt(unsigned pair, unsigned tr)
+{
+    return pair >= 6u && tr == 1u ? TEST_RT_ADDRESS : test_rt[pair];
+}
 
 #define BM_WORD_TIMEOUT_US          1000ull
 #define TEST_END_SILENCE_US         1500000ull
@@ -133,7 +143,7 @@ typedef struct
 
 
 /* ============================================================
- * DIAGNOSTICO FISICO GP2
+ * DIAGNOSTICO FISICO BUS_PIN_P
  * ============================================================
  */
 
@@ -607,7 +617,7 @@ static void sa_print(void)
 
 static bool is_test_command(const mil1553_transaction_t *t)
 {
-    return t->rt_address <= 30u && t->subaddress >= 1u && t->subaddress <= 30u &&
+    return (t->rt_address <= 30u || (t->rt_address==BROADCAST_ADDRESS && t->tr==0u)) && t->subaddress >= 1u && t->subaddress <= 30u &&
            t->tr <= 1u && t->word_count >= 1u && t->word_count <= 32u;
 }
 
@@ -1175,6 +1185,7 @@ static void print_rate(
  */
 
 static unsigned test_passes, test_silence_ok, test_reply_ok;
+static unsigned broadcast_seen,broadcast_ok,broadcast_words,broadcast_status;
 static bool test_verdict[TEST_TRANSACTIONS];
 
 static void finish_transaction(
@@ -1205,7 +1216,16 @@ static void finish_transaction(
         }
         if (t->status_seen && t->status != BUS_1553_STATUS_MAKE(t->rt_address, false))
             t->valid = false;
-        bool test_valid = complete && t->valid && t->data_count == wc && t->status_seen;
+        bool broadcast = t->rt_address==BROADCAST_ADDRESS && tr==0u;
+        if(broadcast && (t->status_seen || active_diag.rxstall))t->valid=false;
+        bool test_valid = complete && t->valid && t->data_count == wc &&
+                          (broadcast ? !t->status_seen : t->status_seen);
+        if(broadcast){
+            broadcast_seen++;
+            broadcast_words+=t->data_count;
+            if(test_valid)broadcast_ok++;
+            if(t->status_seen)broadcast_status++;
+        }
         if (test_valid)
             test_wc_ok[tr][wc - 1u]++;
         sa_record(tr,t->subaddress,wc,test_valid);
@@ -1215,12 +1235,12 @@ static void finish_transaction(
         bool scheduled = false;
         if (t->index >= 1u && t->index <= TEST_TRANSACTIONS) {
             unsigned pair=(t->index-1u)/2u;
-            scheduled=t->rt_address==test_rt[pair] && t->subaddress==test_sa[pair] &&
+            scheduled=t->rt_address==scheduled_rt(pair,((t->index-1u)&1u)) && t->subaddress==test_sa[pair] &&
                       wc==test_wc[pair] && tr==((t->index-1u)&1u);
-            test_verdict[t->index-1u]=scheduled && (expected_reply?test_valid:quiet);
+            test_verdict[t->index-1u]=scheduled && ((expected_reply || broadcast)?test_valid:quiet);
             if(test_verdict[t->index-1u]) {
                 test_passes++;
-                if(expected_reply)test_reply_ok++;else test_silence_ok++;
+                if(expected_reply)test_reply_ok++;else if(!broadcast)test_silence_ok++;
             }
         }
     }
@@ -1425,7 +1445,7 @@ static edge_diag_t monitor_p_after_last_data(
         pc_after_rearm;
 
 
-    /* Nivel inicial de GP2. */
+    /* Nivel inicial de BUS_PIN_P. */
 
     uint8_t previous =
         gpio_get(BUS_PIN_P)
@@ -1549,11 +1569,11 @@ int main(void)
     printf(
         "\n"
         "========================================\n"
-        "BM - TEST DIAGNOSTICO DATA SEMILLA VARIABLE / WC 1..32\n"
+        "BM - TEST BROADCAST / RT CONFIGURABLE / WC 1..32\n"
         "========================================\n"
         "Test                 : BIDIRECCIONAL\n"
         "Transacciones        : %lu\n"
-        "RT activo esperado   : 7 (otros destinos: silencio)\n"
+        "RT activo esperado   : 7; broadcast: 31 (sin STATUS)\n"
         "SA                   : 1..30\n"
         "WC                   : 1..32\n"
         "Patron DATA          : Semilla DATA1 + mascara por direccion, WC y posicion\n"
@@ -1884,7 +1904,7 @@ int main(void)
                         );
 
 
-                    /* Guardar diagnostico GP2. */
+                    /* Guardar diagnostico BUS_PIN_P. */
 
                     if ((transaction.index >= 1u) &&
                         (transaction.index <=
@@ -2154,11 +2174,18 @@ int main(void)
              * Capturar el estado del PIO ANTES de limpiarlo.
              */
 
-            data_diag_timeout(state);
-
-            stats.timeout_errors++;
-
-            stats.sequence_errors++;
+            /* Al finalizar los DATA de un broadcast se espera la ventana
+             * de silencio completa, sin tratarla como un timeout de protocolo. */
+            const bool broadcast_complete =
+                state == BM_BC_TO_RT_STATUS &&
+                transaction.rt_address == BROADCAST_ADDRESS &&
+                transaction.data_count == transaction.word_count &&
+                !transaction.status_seen;
+            if(!broadcast_complete){
+                data_diag_timeout(state);
+                stats.timeout_errors++;
+                stats.sequence_errors++;
+            }
 
             /* finish_transaction clasifica el silencio esperado antes de marcar
              * el timeout como transaccion incompleta. Mantener contadores brutos. */
@@ -2167,7 +2194,7 @@ int main(void)
             finish_transaction(
                 &transaction,
                 &stats,
-                false
+                broadcast_complete
             );
 
 
@@ -2224,7 +2251,7 @@ int main(void)
                 printf(
                     "\n\n"
                     "========================================\n"
-                    "BM - RESULTADO DIAGNOSTICO DATA SEMILLA VARIABLE / WC 1..32\n"
+                    "BM - RESULTADO BROADCAST / RT CONFIGURABLE / WC 1..32\n"
                     "========================================\n\n"
                 );
 
@@ -2376,12 +2403,12 @@ int main(void)
 
 
                 /* ============================================
-                 * DIAGNOSTICO FISICO GP2
+                 * DIAGNOSTICO FISICO BUS_PIN_P
                  * ============================================
                  */
 
                 printf(
-                    "--- DIAGNOSTICO FISICO GP2 / P ---\n"
+                    "--- DIAGNOSTICO FISICO GP%u / P ---\n", (unsigned)BUS_PIN_P
                 );
 
                 printf(
@@ -2437,7 +2464,8 @@ int main(void)
                 printf("DATA esperados (COMMAND capturados): %lu\n", (unsigned long)test_expected_words);
                 printf("DATA compatibles (semilla: solo paridad): %lu\n", (unsigned long)test_correct_words);
                 printf("DATA mismatch de patron: %lu\n\n", (unsigned long)test_pattern_errors);
-                printf("\n--- RESULTADO ENSAYO RT ---\nRespuestas validas: %u/6\nSilencios esperados OK: %u/6\nResultados conformes: %u/12\n",test_reply_ok,test_silence_ok,test_passes);
+                printf("\n--- RESULTADO ENSAYO BROADCAST ---\nRespuestas validas: %u/%u\nSilencios esperados OK: %u/%u\nResultados conformes: %u/%u\n",test_reply_ok,EXPECTED_REPLIES,test_silence_ok,EXPECTED_FOREIGN,test_passes,TEST_TRANSACTIONS);
+                printf("Broadcast observados: %u/%u\nBroadcast validos sin STATUS: %u/%u\nBroadcast DATA observados: %u\nBroadcast STATUS inesperados: %u\n",broadcast_seen,EXPECTED_BROADCAST,broadcast_ok,EXPECTED_BROADCAST,broadcast_words,broadcast_status);
                 for(unsigned i=0;i<TEST_TRANSACTIONS;i++)
                     printf("ENSAYO TX %u: %s\n",i+1u,test_verdict[i]?"OK":"BAD");
                 signature_print();
