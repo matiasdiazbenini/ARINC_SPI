@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include "hardware/gpio.h"
 
 #include "pico/stdlib.h"
 
@@ -96,6 +98,14 @@ static inline uint cmd_entry_pc(void)
     return
         rx_offset +
         mil1553_rx_offset_cmd_entry;
+}
+
+/* Entrada alternativa del BM: P/N altos en reposo.
+ * El inicio del sincronismo CMD/STATUS se observa por la caida de N.
+ * Se usa solo en SM0, cuya base IN es P (GPIO4). */
+static inline uint cmd_idle_high_entry_pc(void)
+{
+    return rx_offset + mil1553_rx_offset_cmd_idle_high_entry;
 }
 
 
@@ -408,6 +418,8 @@ void mil1553_rx_init(void)
 
     rx_initialized =
         true;
+
+    printf("BM RX ADQUISICION P/N v1 (SM0)\n");
 }
 
 
@@ -954,46 +966,30 @@ void mil1553_rx_data_rearm(void)
 void mil1553_rx_cmd_status_rearm(void)
 {
     if (!rx_initialized)
-    {
         return;
-    }
 
+    pio_sm_set_enabled(rx_pio, rx_sm_cmd, false);
+    pio_sm_clear_fifos(rx_pio, rx_sm_cmd);
+    pio_sm_restart(rx_pio, rx_sm_cmd);
 
-    pio_sm_set_enabled(
-        rx_pio,
-        rx_sm_cmd,
-        false
-    );
+    /* Solo se llama al terminar DATA o durante el warm-up.
+     * La espera deja finalizar el ultimo semibit antes de muestrear.
+     * No cambia la temporizacion del transmisor. */
+    busy_wait_us_32(1u);
 
+    /* GPIO4=P, GPIO5=N. Lectura simultanea de ambos niveles.
+     * Si P esta bajo, se conserva la adquisicion original.
+     * Si ambos permanecen altos, esperamos la caida de N. */
+    const uint32_t pins = gpio_get_all();
+    const bool p_high = (pins & (1u << BUS_PIN_P)) != 0u;
+    const bool n_high = (pins & (1u << BUS_PIN_N)) != 0u;
+    const uint entry = (p_high && n_high)
+        ? cmd_idle_high_entry_pc()
+        : cmd_entry_pc();
 
-    pio_sm_clear_fifos(
-        rx_pio,
-        rx_sm_cmd
-    );
-
-
-    pio_sm_restart(
-        rx_pio,
-        rx_sm_cmd
-    );
-
-
-    pio_sm_exec(
-        rx_pio,
-        rx_sm_cmd,
-        pio_encode_jmp(
-            cmd_entry_pc()
-        )
-    );
-
-
-    pio_sm_set_enabled(
-        rx_pio,
-        rx_sm_cmd,
-        true
-    );
+    pio_sm_exec(rx_pio, rx_sm_cmd, pio_encode_jmp(entry));
+    pio_sm_set_enabled(rx_pio, rx_sm_cmd, true);
 }
-
 
 /* ============================================================
  * DESHABILITAR DATA
@@ -1040,3 +1036,4 @@ void mil1553_rx_select_rt_to_bc(void)
     pio_interrupt_clear(rx_pio, MIL1553_RX_DATA_GATE_IRQ);
     pio_sm_set_enabled(rx_pio, rx_sm_data_rt_to_bc, true);
 }
+

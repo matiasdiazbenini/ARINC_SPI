@@ -76,4 +76,11 @@ public data_bc_to_rt_entry:
 
     jmp sync_high_begin
 
+; Entrada exclusiva SM0 en caso de P=N=1 durante el reposo.
+; IN_BASE=BUS_PIN_P (GPIO4), pin 1=BUS_PIN_N (GPIO5).
+public cmd_idle_high_entry:
+
+    wait 0 pin 1
+    jmp sync_high_begin
+
 .wrap

@@ -18,29 +18,254 @@
  * ============================================================
  */
 
-#define TEST_TRANSACTIONS 18u
+#define TEST_TRANSACTIONS 264u
 #define TEST_RT_ADDRESS 7u
 #define BROADCAST_ADDRESS 31u
-#define EXPECTED_REPLIES 9u
-#define EXPECTED_FOREIGN 6u
-#define EXPECTED_BROADCAST 3u
-/* Los primeros 12 comandos son exactamente los del ensayo anterior.
- * Los 6 ultimos: broadcast receive + consulta individual de recuperacion. */
-static const unsigned test_rt[9]={TEST_RT_ADDRESS,20u,TEST_RT_ADDRESS,0u,TEST_RT_ADDRESS,30u,BROADCAST_ADDRESS,BROADCAST_ADDRESS,BROADCAST_ADDRESS};
-static const unsigned test_sa[9]={1u,5u,15u,18u,30u,30u,1u,15u,30u};
-static const unsigned test_wc[9]={1u,4u,8u,16u,32u,32u,1u,8u,32u};
-static unsigned scheduled_rt(unsigned pair, unsigned tr)
+#define EXPECTED_REPLIES 60u
+#define EXPECTED_FOREIGN 18u
+#define EXPECTED_BROADCAST 11u
+#define EXPECTED_MC2 47u
+#define STATUS_BCR_MASK (1u << 4)
+#define MODE_TRANSMIT_STATUS 2u
+#define MODE_RESET_RT 8u
+#define EXPECTED_MC8 9u
+#define MODE_SELF_TEST 3u
+#define MODE_TRANSMIT_BIT 19u
+#define EXPECTED_MC3 7u
+#define EXPECTED_MC19 14u
+#define MODE_SYNC 1u
+#define MODE_SYNC_DATA 17u
+#define EXPECTED_MC1 6u
+#define EXPECTED_MC17 6u
+#define SYNC_PROBE_SA 29u
+#define SYNC_PROBE_WC 3u
+#define EXPECTED_PROBES 14u
+
+/* Tres ciclos del mismo bloque; los patrones DATA conservan su
+ * contador de ocurrencias entre ciclos. bcr=-1 indica DATA normal.
+ * last es la respuesta esperada para MC18 o el valor TX de MC17. */
+#define TEST_CYCLES 3u
+#define TEST_CYCLE_TRANSACTIONS 51u
+#define MODE_TRANSMIT_LAST_COMMAND 18u
+#define EXPECTED_MC18 86u
+typedef struct { unsigned rt,tr,sa,field; int bcr; uint16_t last; } test_case_t;
+static const test_case_t test_cases[TEST_CYCLE_TRANSACTIONS] = {
+    {7u,0u,1u,1u,-1,0x0000u}, /* 01 */
+    {7u,1u,0u,18u,0,0x3821u}, /* 02 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 03 */
+    {7u,1u,31u,18u,0,0x3C21u}, /* 04 */
+    {20u,0u,5u,4u,-1,0x0000u}, /* 05 */
+    {20u,1u,5u,4u,-1,0x0000u}, /* 06 */
+    {7u,1u,31u,18u,0,0x3C21u}, /* 07 */
+    {7u,0u,15u,8u,-1,0x0000u}, /* 08 */
+    {7u,1u,0u,18u,0,0x39E8u}, /* 09 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 10 */
+    {7u,1u,31u,18u,0,0x3DE8u}, /* 11 */
+    {0u,0u,18u,16u,-1,0x0000u}, /* 12 */
+    {0u,1u,18u,16u,-1,0x0000u}, /* 13 */
+    {7u,1u,31u,18u,0,0x3DE8u}, /* 14 */
+    {7u,0u,30u,32u,-1,0x0000u}, /* 15 */
+    {7u,1u,0u,18u,0,0x3BC0u}, /* 16 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 17 */
+    {7u,1u,31u,18u,0,0x3FC0u}, /* 18 */
+    {30u,0u,30u,32u,-1,0x0000u}, /* 19 */
+    {30u,1u,30u,32u,-1,0x0000u}, /* 20 */
+    {7u,1u,31u,18u,0,0x3FC0u}, /* 21 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 22 */
+    {31u,0u,1u,1u,-1,0x0000u}, /* 23 */
+    {7u,1u,0u,18u,1,0xF821u}, /* 24 */
+    {7u,1u,31u,18u,1,0xF821u}, /* 25 */
+    {7u,1u,0u,2u,1,0x0000u}, /* 26 */
+    {7u,1u,31u,18u,1,0x3C02u}, /* 27 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 28 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 29 */
+    {7u,1u,0u,18u,0,0x3C21u}, /* 30 */
+    {7u,1u,31u,2u,0,0x0000u}, /* 31 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 32 */
+    {31u,0u,15u,8u,-1,0x0000u}, /* 33 */
+    {7u,1u,0u,18u,1,0xF9E8u}, /* 34 */
+    {7u,1u,31u,18u,1,0xF9E8u}, /* 35 */
+    {7u,1u,0u,2u,1,0x0000u}, /* 36 */
+    {7u,1u,31u,18u,1,0x3C02u}, /* 37 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 38 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 39 */
+    {7u,1u,0u,18u,0,0x3DE8u}, /* 40 */
+    {7u,1u,31u,2u,0,0x0000u}, /* 41 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 42 */
+    {31u,0u,30u,32u,-1,0x0000u}, /* 43 */
+    {7u,1u,0u,18u,1,0xFBC0u}, /* 44 */
+    {7u,1u,31u,18u,1,0xFBC0u}, /* 45 */
+    {7u,1u,0u,2u,1,0x0000u}, /* 46 */
+    {7u,1u,31u,18u,1,0x3C02u}, /* 47 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 48 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 49 */
+    {7u,1u,0u,18u,0,0x3FC0u}, /* 50 */
+    {7u,1u,31u,2u,0,0x0000u}, /* 51 */
+};
+static const test_case_t reset_cases[36u] = {
+    {31u,0u,1u,1u,-1,0x0000u}, /* 154 */
+    {7u,1u,0u,18u,1,0xF821u}, /* 155 */
+    {7u,1u,0u,8u,0,0x0000u}, /* 156 */
+    {7u,1u,31u,18u,0,0x3C08u}, /* 157 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 158 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 159 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 160 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 161 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 162 */
+    {20u,1u,31u,8u,0,0x0000u}, /* 163 */
+    {7u,1u,0u,18u,0,0x3C21u}, /* 164 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 165 */
+    {31u,0u,15u,8u,-1,0x0000u}, /* 166 */
+    {7u,1u,31u,8u,0,0x0000u}, /* 167 */
+    {7u,1u,0u,18u,0,0x3FE8u}, /* 168 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 169 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 170 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 171 */
+    {31u,1u,0u,8u,0,0x0000u}, /* 172 */
+    {7u,1u,31u,18u,1,0xFC08u}, /* 173 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 174 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 175 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 176 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 177 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 178 */
+    {31u,1u,31u,8u,0,0x0000u}, /* 179 */
+    {7u,1u,0u,18u,1,0xFFE8u}, /* 180 */
+    {7u,1u,0u,2u,1,0x0000u}, /* 181 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 182 */
+    {7u,1u,15u,8u,-1,0x0000u}, /* 183 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 184 */
+    {0u,1u,0u,8u,0,0x0000u}, /* 185 */
+    {7u,1u,31u,18u,0,0x3FC0u}, /* 186 */
+    {7u,1u,30u,32u,-1,0x0000u}, /* 187 */
+    {7u,1u,31u,2u,0,0x0000u}, /* 188 */
+    {7u,0u,1u,1u,-1,0x0000u}, /* 189 */
+};
+static const test_case_t sync_cases[42u] = {
+    {7u,1u,29u,3u,-1,0x0000u}, /* 190 */
+    {7u,1u,0u,1u,0,0x0000u}, /* 191 */
+    {7u,1u,0u,18u,0,0x3C01u}, /* 192 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 193 */
+    {7u,0u,0u,17u,0,0xFFFFu}, /* 194 */
+    {7u,1u,31u,18u,0,0x3811u}, /* 195 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 196 */
+    {20u,0u,31u,17u,0,0xDEADu}, /* 197 */
+    {7u,1u,0u,18u,0,0x3FA3u}, /* 198 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 199 */
+    {20u,1u,0u,1u,0,0x0000u}, /* 200 */
+    {7u,1u,31u,18u,0,0x3FA3u}, /* 201 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 202 */
+    {31u,0u,31u,17u,0,0xA55Au}, /* 203 */
+    {7u,1u,0u,18u,1,0xFBF1u}, /* 204 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 205 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 206 */
+    {31u,1u,31u,1u,0,0x0000u}, /* 207 */
+    {7u,1u,31u,18u,1,0xFFE1u}, /* 208 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 209 */
+    {7u,0u,31u,17u,0,0x1234u}, /* 210 */
+    {7u,1u,0u,18u,0,0x3BF1u}, /* 211 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 212 */
+    {7u,1u,31u,1u,0,0x0000u}, /* 213 */
+    {7u,1u,31u,18u,0,0x3FE1u}, /* 214 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 215 */
+    {31u,0u,0u,17u,0,0x0000u}, /* 216 */
+    {7u,1u,31u,18u,1,0xF811u}, /* 217 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 218 */
+    {31u,1u,0u,1u,0,0x0000u}, /* 219 */
+    {7u,1u,0u,18u,1,0xFC01u}, /* 220 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 221 */
+    {0u,0u,0u,17u,0,0xBEEFu}, /* 222 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 223 */
+    {0u,1u,31u,1u,0,0x0000u}, /* 224 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 225 */
+    {7u,1u,0u,8u,0,0x0000u}, /* 226 */
+    {7u,1u,0u,18u,0,0x3C08u}, /* 227 */
+    {7u,1u,29u,3u,-1,0x0000u}, /* 228 */
+    {7u,1u,1u,1u,-1,0x0000u}, /* 229 */
+    {7u,0u,1u,1u,-1,0x0000u}, /* 230 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 231 */
+};
+static const test_case_t bit_cases[33u] = {
+    {7u,1u,0u,19u,0,0x0000u}, /* 232 */
+    {7u,1u,31u,18u,0,0x3C13u}, /* 233 */
+    {7u,1u,0u,3u,0,0x0000u}, /* 234 */
+    {7u,1u,0u,18u,0,0x3C03u}, /* 235 */
+    {7u,1u,31u,19u,0,0x8001u}, /* 236 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 237 */
+    {7u,1u,31u,18u,0,0x3C02u}, /* 238 */
+    {7u,1u,0u,19u,0,0x8001u}, /* 239 */
+    {20u,1u,31u,3u,0,0x0000u}, /* 240 */
+    {7u,1u,31u,19u,0,0x8001u}, /* 241 */
+    {31u,1u,0u,3u,0,0x0000u}, /* 242 */
+    {7u,1u,31u,2u,1,0x0000u}, /* 243 */
+    {7u,1u,0u,18u,1,0x3FE2u}, /* 244 */
+    {7u,1u,0u,19u,0,0x8002u}, /* 245 */
+    {7u,1u,0u,2u,0,0x0000u}, /* 246 */
+    {20u,1u,0u,19u,0,0x0000u}, /* 247 */
+    {7u,1u,31u,19u,0,0x8002u}, /* 248 */
+    {7u,1u,31u,3u,0,0x0000u}, /* 249 */
+    {7u,1u,0u,19u,0,0x8003u}, /* 250 */
+    {31u,1u,31u,3u,0,0x0000u}, /* 251 */
+    {7u,1u,31u,18u,1,0xFFE3u}, /* 252 */
+    {7u,1u,31u,19u,0,0x8004u}, /* 253 */
+    {0u,1u,0u,3u,0,0x0000u}, /* 254 */
+    {0u,1u,31u,19u,0,0x0000u}, /* 255 */
+    {7u,1u,0u,19u,0,0x8004u}, /* 256 */
+    {7u,1u,31u,8u,0,0x0000u}, /* 257 */
+    {7u,1u,31u,19u,0,0x0000u}, /* 258 */
+    {7u,1u,0u,3u,0,0x0000u}, /* 259 */
+    {7u,1u,0u,19u,0,0x8001u}, /* 260 */
+    {31u,1u,0u,8u,0,0x0000u}, /* 261 */
+    {7u,1u,0u,2u,1,0x0000u}, /* 262 */
+    {7u,1u,31u,19u,0,0x0000u}, /* 263 */
+    {7u,1u,31u,2u,0,0x0000u}, /* 264 */
+};
+_Static_assert(TEST_TRANSACTIONS == TEST_CYCLES * TEST_CYCLE_TRANSACTIONS + 36u + 42u + 33u, "schedule");
+static const test_case_t *scheduled_case(unsigned index)
 {
-    return pair >= 6u && tr == 1u ? TEST_RT_ADDRESS : test_rt[pair];
+    if(index>231u)return &bit_cases[index-232u];
+    if(index>189u)return &sync_cases[index-190u];
+    if(index>TEST_CYCLES*TEST_CYCLE_TRANSACTIONS)
+        return &reset_cases[index-1u-TEST_CYCLES*TEST_CYCLE_TRANSACTIONS];
+    return &test_cases[(index-1u)%TEST_CYCLE_TRANSACTIONS];
 }
+static uint16_t scheduled_command(unsigned index)
+{
+    const test_case_t *c=scheduled_case(index);
+    return BUS_1553_CMD_MAKE(c->rt,c->tr,c->sa,c->field);
+}
+
+/* Estado esperado de las lecturas de aplicacion, 3 palabras: REF, GEN, MC. */
+static bool sync_probe_expected(unsigned tx, uint16_t out[3])
+{
+    switch(tx){
+    case 190u: out[0]=0x0000u;out[1]=0u;out[2]=0u;return true;
+    case 193u: out[0]=0x0000u;out[1]=1u;out[2]=1u;return true;
+    case 196u: out[0]=0xFFFFu;out[1]=2u;out[2]=17u;return true;
+    case 199u: out[0]=0xFFFFu;out[1]=2u;out[2]=17u;return true;
+    case 202u: out[0]=0xFFFFu;out[1]=2u;out[2]=17u;return true;
+    case 206u: out[0]=0xA55Au;out[1]=3u;out[2]=17u;return true;
+    case 209u: out[0]=0x0000u;out[1]=4u;out[2]=1u;return true;
+    case 212u: out[0]=0x1234u;out[1]=5u;out[2]=17u;return true;
+    case 215u: out[0]=0x0000u;out[1]=6u;out[2]=1u;return true;
+    case 218u: out[0]=0x0000u;out[1]=7u;out[2]=17u;return true;
+    case 221u: out[0]=0x0000u;out[1]=8u;out[2]=1u;return true;
+    case 223u: out[0]=0x0000u;out[1]=8u;out[2]=1u;return true;
+    case 225u: out[0]=0x0000u;out[1]=8u;out[2]=1u;return true;
+    case 228u: out[0]=0x0000u;out[1]=0u;out[2]=0u;return true;
+    default: return false;
+    }
+}
+
+
 
 #define BM_WORD_TIMEOUT_US          1000ull
 #define TEST_END_SILENCE_US         1500000ull
-#define PRINT_FIRST_TRANSACTIONS    128u
+#define PRINT_FIRST_TRANSACTIONS    TEST_TRANSACTIONS
 #define BM_MAX_DATA_WORDS           32u
 #define EDGE_MONITOR_WINDOW_US      200ull
 #define SM0_WARMUP_COUNT            5u
-#define BM_DIAG_MAX_SAVED           192u
+#define BM_DIAG_MAX_SAVED           272u
+_Static_assert(BM_DIAG_MAX_SAVED >= TEST_TRANSACTIONS, "BM requires a saved detail per transaction");
 
 
 /* ============================================================
@@ -67,7 +292,8 @@ typedef enum
     BM_BC_TO_RT_STATUS,
 
     BM_RT_TO_BC_STATUS,
-    BM_RT_TO_BC_DATA
+    BM_RT_TO_BC_DATA,
+    BM_MODE_GUARD
 
 } bm_state_t;
 
@@ -88,6 +314,7 @@ typedef struct
     uint8_t tr;
     uint8_t subaddress;
     uint8_t word_count;
+    bool mode_status;
 
     uint16_t data[BM_MAX_DATA_WORDS];
     bool data_parity_ok[BM_MAX_DATA_WORDS];
@@ -555,6 +782,8 @@ static const char *diag_state_name(bm_state_t state)
 
         case BM_RT_TO_BC_STATUS:
             return "RT_TO_BC_STATUS";
+        case BM_MODE_GUARD:
+            return "MODE_GUARD";
 
         case BM_RT_TO_BC_DATA:
             return "RT_TO_BC_DATA";
@@ -855,7 +1084,7 @@ static void print_data_diag(
         t->status_seen ? "SI" : "NO"
     );
 
-    print_missing_data(t);
+    if(!t->mode_status)print_missing_data(t);
 }
 
 
@@ -946,6 +1175,7 @@ static void transaction_reset(
     t->tr = 0u;
     t->subaddress = 0u;
     t->word_count = 0u;
+    t->mode_status = false;
 
     t->data_count = 0u;
 
@@ -1006,7 +1236,12 @@ static void print_transaction(
 
     printf(
         "Direccion          : %s\n",
-        direction_name(t->tr)
+        t->mode_status?(BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_LAST_COMMAND?"MC18 TRANSMIT LAST COMMAND":
+            BUS_1553_CMD_WC(t->command)==MODE_RESET_RT?"MC8 RESET RT":
+            BUS_1553_CMD_WC(t->command)==MODE_SYNC?"MC1 SYNCHRONIZE":
+            BUS_1553_CMD_WC(t->command)==MODE_SYNC_DATA?"MC17 SYNCHRONIZE WITH DATA":
+            BUS_1553_CMD_WC(t->command)==MODE_SELF_TEST?"MC3 INITIATE SELF TEST":
+            BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_BIT?"MC19 TRANSMIT BIT":"MC2 TRANSMIT STATUS"):direction_name(t->tr)
     );
 
     printf(
@@ -1039,8 +1274,8 @@ static void print_transaction(
     );
 
     printf(
-        "Word Count         : %u\n",
-        t->word_count
+        t->mode_status?"Mode Code          : %u\n":"Word Count         : %u\n",
+        t->mode_status?(unsigned)BUS_1553_CMD_WC(t->command):(unsigned)t->word_count
     );
 
     printf(
@@ -1187,6 +1422,14 @@ static void print_rate(
 static unsigned test_passes, test_silence_ok, test_reply_ok;
 static unsigned broadcast_seen,broadcast_ok,broadcast_words,broadcast_status;
 static bool test_verdict[TEST_TRANSACTIONS];
+static unsigned mc1_seen,mc1_ok,mc1_individual_ok,mc1_broadcast_ok,mc1_foreign_ok,mc1_missing,mc1_unexpected_status,mc1_extra_data,mc1_extra_cs;
+static unsigned mc17_seen,mc17_ok,mc17_individual_ok,mc17_broadcast_ok,mc17_foreign_ok,mc17_missing,mc17_unexpected_status,mc17_extra_cs,mc17_words,mc17_missing_data,mc17_extra_data,mc17_wrong_data;
+static unsigned mc3_seen,mc3_ok,mc3_individual_ok,mc3_broadcast_ok,mc3_foreign_ok,mc3_missing,mc3_unexpected_status,mc3_extra_data,mc3_extra_cs;
+static unsigned mc19_seen,mc19_ok,mc19_individual_ok,mc19_foreign_ok,mc19_missing,mc19_unexpected_status,mc19_words,mc19_missing_data,mc19_extra_data,mc19_wrong_bit,mc19_extra_cs;
+static unsigned probes_ok;
+static unsigned mc8_seen,mc8_ok,mc8_individual_ok,mc8_broadcast_ok,mc8_foreign_ok,mc8_missing,mc8_unexpected_status,mc8_extra_data,mc8_extra_cs;
+static unsigned mc2_seen,mc2_ok,mc2_bcr0,mc2_bcr1,mc2_missing,mc2_extra_data,mc2_extra_cs;
+static unsigned mc18_seen,mc18_ok,mc18_bcr0,mc18_bcr1,mc18_missing,mc18_extra_data,mc18_extra_cs,mc18_missing_data,mc18_data_words,mc18_last_mismatch;
 
 static void finish_transaction(
     mil1553_transaction_t *t,
@@ -1197,16 +1440,118 @@ static void finish_transaction(
      * Solo para el ensayo RT20/SA1..30; otros mensajes mantienen
      * la semantica de validez de protocolo existente.
      */
-    if (is_test_command(t))
+    if(t->mode_status){
+        const bool is18=BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_LAST_COMMAND;
+        const bool is8=BUS_1553_CMD_WC(t->command)==MODE_RESET_RT;
+        const bool is1=BUS_1553_CMD_WC(t->command)==MODE_SYNC;
+        const bool is17=BUS_1553_CMD_WC(t->command)==MODE_SYNC_DATA;
+        const bool is3=BUS_1553_CMD_WC(t->command)==MODE_SELF_TEST;
+        const bool is19=BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_BIT;
+        const bool expect_status=!(is8||is1||is17||is3||is19) || t->rt_address==TEST_RT_ADDRESS;
+        const bool has_data=is18||is17||(is19&&expect_status);
+        bool scheduled=t->index>=1u && t->index<=TEST_TRANSACTIONS &&
+                       scheduled_case(t->index)->bcr>=0 &&
+                       t->command==scheduled_command(t->index);
+        const test_case_t *c=scheduled?scheduled_case(t->index):NULL;
+        uint16_t expected=BUS_1553_STATUS_MAKE(t->rt_address,false);
+        if(c && c->bcr)expected|=STATUS_BCR_MASK;
+        const bool data_match=!has_data || (c && t->data_count==1u &&
+                            t->data_parity_ok[0] && t->data[0]==c->last);
+        bool status_ok=expect_status?(t->status_seen && t->status_parity_ok && t->status==expected):!t->status_seen;
+        bool pass=scheduled && complete && t->valid && status_ok &&
+                  t->data_count==(has_data?1u:0u) && data_match && !active_diag.rxstall;
+        if(t->index>=1u && t->index<=TEST_TRANSACTIONS)test_verdict[t->index-1u]=pass;
+        if(is18){
+            mc18_seen++;
+            if(!t->status_seen)mc18_missing++;
+            mc18_data_words+=t->data_count;
+            if(!t->data_count)mc18_missing_data++;
+            else {
+                mc18_extra_data+=t->data_count-1u;
+                if(c && t->data[0]!=c->last)mc18_last_mismatch++;
+            }
+            if(pass){
+                mc18_ok++;test_passes++;
+                if(t->status&STATUS_BCR_MASK)mc18_bcr1++;else mc18_bcr0++;
+            }
+        }else if(is1){
+            mc1_seen++;
+            if(expect_status && !t->status_seen)mc1_missing++;
+            if(!expect_status && t->status_seen)mc1_unexpected_status++;
+            mc1_extra_data+=t->data_count;
+            if(pass){
+                mc1_ok++;test_passes++;
+                if(expect_status)mc1_individual_ok++;
+                else if(t->rt_address==BROADCAST_ADDRESS)mc1_broadcast_ok++;
+                else mc1_foreign_ok++;
+            }
+        }else if(is17){
+            mc17_seen++;mc17_words+=t->data_count;
+            if(expect_status && !t->status_seen)mc17_missing++;
+            if(!expect_status && t->status_seen)mc17_unexpected_status++;
+            if(!t->data_count)mc17_missing_data++;
+            else{
+                mc17_extra_data+=t->data_count-1u;
+                if(!c || t->data[0]!=c->last || !t->data_parity_ok[0])mc17_wrong_data++;
+            }
+            if(pass){
+                mc17_ok++;test_passes++;
+                if(expect_status)mc17_individual_ok++;
+                else if(t->rt_address==BROADCAST_ADDRESS)mc17_broadcast_ok++;
+                else mc17_foreign_ok++;
+            }
+        }else if(is3){
+            mc3_seen++;
+            if(expect_status&&!t->status_seen)mc3_missing++;
+            if(!expect_status&&t->status_seen)mc3_unexpected_status++;
+            mc3_extra_data+=t->data_count;
+            if(pass){mc3_ok++;test_passes++;
+                if(expect_status)mc3_individual_ok++;
+                else if(t->rt_address==BROADCAST_ADDRESS)mc3_broadcast_ok++;
+                else mc3_foreign_ok++;
+            }
+        }else if(is19){
+            mc19_seen++;mc19_words+=t->data_count;
+            if(expect_status&&!t->status_seen)mc19_missing++;
+            if(!expect_status&&t->status_seen)mc19_unexpected_status++;
+            if(has_data&&!t->data_count)mc19_missing_data++;
+            if(t->data_count>(has_data?1u:0u))mc19_extra_data+=t->data_count-(has_data?1u:0u);
+            if(has_data&&t->data_count&&(!c||t->data[0]!=c->last||!t->data_parity_ok[0]))mc19_wrong_bit++;
+            if(pass){mc19_ok++;test_passes++;if(expect_status)mc19_individual_ok++;else mc19_foreign_ok++;}
+        }else if(is8){
+            mc8_seen++;
+            if(expect_status && !t->status_seen)mc8_missing++;
+            if(!expect_status && t->status_seen)mc8_unexpected_status++;
+            mc8_extra_data+=t->data_count;
+            if(pass){
+                mc8_ok++;test_passes++;
+                if(expect_status)mc8_individual_ok++;
+                else if(t->rt_address==BROADCAST_ADDRESS)mc8_broadcast_ok++;
+                else mc8_foreign_ok++;
+            }
+        }else{
+            mc2_seen++;
+            if(!t->status_seen)mc2_missing++;
+            mc2_extra_data+=t->data_count;
+            if(pass){
+                mc2_ok++;test_passes++;
+                if(t->status&STATUS_BCR_MASK)mc2_bcr1++;else mc2_bcr0++;
+            }
+        }
+        if(!pass)t->valid=false;
+    }
+    else if (is_test_command(t))
     {
         unsigned tr = t->tr;
         unsigned wc = t->word_count;
         test_wc_started[tr][wc - 1u]++;
         test_expected_words += (tr==0u || t->rt_address==TEST_RT_ADDRESS) ? wc : 0u;
         signature_add(tr,t->command,t->data,t->data_count);
+        uint16_t sync_expected[3];
+        bool probe=sync_probe_expected(t->index,sync_expected);
         for (unsigned i = 0; i < t->data_count && i < wc; i++)
         {
-            if (t->data[i] != (t->data[0] ^ position_mask(t->tr,t->word_count,i)))
+            if (t->data[i] != (probe && i<3u?sync_expected[i]:(t->data[0] ^ position_mask(t->tr,t->word_count,i))))
             {
                 test_pattern_errors++;
                 t->valid = false;
@@ -1234,12 +1579,12 @@ static void finish_transaction(
                      t->data_count == (tr==0u ? wc : 0u);
         bool scheduled = false;
         if (t->index >= 1u && t->index <= TEST_TRANSACTIONS) {
-            unsigned pair=(t->index-1u)/2u;
-            scheduled=t->rt_address==scheduled_rt(pair,((t->index-1u)&1u)) && t->subaddress==test_sa[pair] &&
-                      wc==test_wc[pair] && tr==((t->index-1u)&1u);
+            scheduled=scheduled_case(t->index)->bcr<0 &&
+                      t->command==scheduled_command(t->index);
             test_verdict[t->index-1u]=scheduled && ((expected_reply || broadcast)?test_valid:quiet);
             if(test_verdict[t->index-1u]) {
                 test_passes++;
+                if(probe)probes_ok++;
                 if(expected_reply)test_reply_ok++;else if(!broadcast)test_silence_ok++;
             }
         }
@@ -1508,6 +1853,18 @@ static edge_diag_t monitor_p_after_last_data(
  * ============================================================
  */
 
+/* Arranque por USB: no habilitar el PIO antes de alimentar las tres Pico.
+ * La PC envia I para inicializar. Solo BC espera S para arrancar el ensayo.
+ * Sin comandos por el USB no hay trafico de prueba.
+ * Se conservan las primeras 189 y se agregan 42 para MC1/MC17. */
+static void esperar_orden_usb(int orden)
+{
+    for (;;) {
+        printf("ARRANQUE BM ESPERA %c\n", orden);
+        if (getchar_timeout_us(500000u) == orden) return;
+    }
+}
+
 int main(void)
 {
     /* ========================================================
@@ -1521,7 +1878,7 @@ int main(void)
     );
 
     stdio_init_all();
-
+    esperar_orden_usb('I');
     sleep_ms(3000);
 
 
@@ -1569,7 +1926,7 @@ int main(void)
     printf(
         "\n"
         "========================================\n"
-        "BM - TEST BROADCAST / RT CONFIGURABLE / WC 1..32\n"
+        "BM - TEST MC3 MC19 BIT / MC1 MC17 SYNC / MC8 / MC18 / MC2 / BROADCAST\n"
         "========================================\n"
         "Test                 : BIDIRECCIONAL\n"
         "Transacciones        : %lu\n"
@@ -1658,6 +2015,7 @@ int main(void)
      * ========================================================
      */
 
+    printf("ARRANQUE BM ARMADO\n");
     while (true)
     {
         uint64_t now_us =
@@ -1722,10 +2080,16 @@ int main(void)
                     );
 
 
-                /* Mode Codes no soportados. */
-
-                if ((subaddress == 0u) ||
-                    (subaddress == 31u))
+                /* SA 0 y 31 identifican mode codes; campo bajo no es WC.
+                 * MC2/MC8 sin DATA, MC18 con un DATA; MC8 admite broadcast. */
+                const bool is_mode=(subaddress==0u || subaddress==31u);
+                const unsigned mc=BUS_1553_CMD_WC(word);
+                const bool mode_status=is_mode &&
+                    ((tr==BUS_1553_TR_RT_TO_BC && (mc==MODE_RESET_RT || mc==MODE_SYNC || mc==MODE_SELF_TEST ||
+                       (rt!=BROADCAST_ADDRESS && (mc==MODE_TRANSMIT_STATUS || mc==MODE_TRANSMIT_LAST_COMMAND || mc==MODE_TRANSMIT_BIT)))) ||
+                     (tr==BUS_1553_TR_BC_TO_RT && mc==MODE_SYNC_DATA));
+                const bool mode_quiet=mode_status && (mc==MODE_RESET_RT||mc==MODE_SYNC||mc==MODE_SELF_TEST||mc==MODE_TRANSMIT_BIT) && rt!=TEST_RT_ADDRESS;
+                if (is_mode && !mode_status)
                 {
                     stats.unsupported_mode_codes++;
 
@@ -1741,7 +2105,7 @@ int main(void)
                  * BC -> RT: SM1 ya esta activa, no tocarla.
                  * RT -> BC: SM2 espera IRQ de STATUS.
                  */
-                if (tr == BUS_1553_TR_RT_TO_BC)
+                if (tr == BUS_1553_TR_RT_TO_BC && !mode_quiet)
                 {
                     mil1553_rx_select_rt_to_bc();
                 }
@@ -1773,12 +2137,13 @@ int main(void)
                     subaddress;
 
                 transaction.word_count =
-                    wc;
+                    mode_status?((mc==MODE_TRANSMIT_LAST_COMMAND||mc==MODE_SYNC_DATA||(mc==MODE_TRANSMIT_BIT&&rt==TEST_RT_ADDRESS))?1u:0u):wc;
+                transaction.mode_status=mode_status;
 
 
                 /* Iniciar diagnostico. */
 
-                data_diag_begin(tr);
+                data_diag_begin(mode_quiet?BUS_1553_TR_BC_TO_RT:tr);
 
                 last_word_us =
                     now_us;
@@ -1801,8 +2166,11 @@ int main(void)
                 {
                     stats.rt_to_bc_started++;
 
-                    state =
-                        BM_RT_TO_BC_STATUS;
+                    if(mode_quiet){
+                        /* En este banco solo responde RT7. Vigilar silencio completo. */
+                        data_diag_start_phase(now_us);
+                        state=BM_MODE_GUARD;
+                    }else state=BM_RT_TO_BC_STATUS;
                 }
             }
         }
@@ -1952,8 +2320,7 @@ int main(void)
                      * en memoria RAM.
                      */
 
-                    state =
-                        BM_BC_TO_RT_STATUS;
+                    state = transaction.mode_status?BM_MODE_GUARD:BM_BC_TO_RT_STATUS;
 
                     last_word_us =
                         time_us_64();
@@ -2068,8 +2435,7 @@ int main(void)
                     now_us
                 );
 
-                state =
-                    BM_RT_TO_BC_DATA;
+                state = transaction.mode_status?BM_MODE_GUARD:BM_RT_TO_BC_DATA;
             }
         }
 
@@ -2079,6 +2445,48 @@ int main(void)
          * ====================================================
          */
 
+        else if (state == BM_MODE_GUARD)
+        {
+            /* Ventana completa: MC2/MC8 requieren cero DATA; MC18 uno.
+             * Para MC8 sin STATUS se observa SM1 directo y CMD/STATUS. */
+            data_diag_poll(now_us);
+            const unsigned mc=BUS_1553_CMD_WC(transaction.command);
+            const bool quiet_mode=(mc==MODE_RESET_RT||mc==MODE_SYNC||mc==MODE_SELF_TEST||mc==MODE_TRANSMIT_BIT) && transaction.rt_address!=TEST_RT_ADDRESS;
+            const bool direct_data=quiet_mode || mc==MODE_SYNC_DATA;
+            if(direct_data?mil1553_rx_data_bc_to_rt_available():mil1553_rx_data_rt_to_bc_available()){
+                uint16_t word;bool parity_ok;
+                data_diag_read(now_us);
+                decode_rx_event(direct_data?mil1553_rx_get_data_bc_to_rt():mil1553_rx_get_data_rt_to_bc(),&word,&parity_ok);
+                process_data(&transaction,&stats,word,parity_ok);
+                if(transaction.data_count>transaction.word_count)transaction.valid=false;
+            }
+            if(mil1553_rx_cmd_status_available()){
+                uint32_t event=mil1553_rx_get_cmd_status();
+                if(mc==MODE_SYNC_DATA || quiet_mode){
+                    if(!transaction.status_seen){
+                        uint16_t word;bool parity_ok;
+                        decode_rx_event(event,&word,&parity_ok);
+                        process_status(&transaction,&stats,word,parity_ok);
+                        if(transaction.rt_address!=TEST_RT_ADDRESS)transaction.valid=false;
+                    }else{
+                        if(mc==MODE_SYNC_DATA)mc17_extra_cs++;
+                        else if(mc==MODE_SYNC)mc1_extra_cs++;
+                        else if(mc==MODE_SELF_TEST)mc3_extra_cs++;
+                        else if(mc==MODE_TRANSMIT_BIT)mc19_extra_cs++;
+                        else mc8_extra_cs++;
+                        transaction.valid=false;
+                    }
+                }else{
+                    if(mc==MODE_RESET_RT)mc8_extra_cs++;
+                    else if(mc==MODE_SYNC)mc1_extra_cs++;
+                        else if(mc==MODE_SELF_TEST)mc3_extra_cs++;
+                        else if(mc==MODE_TRANSMIT_BIT)mc19_extra_cs++;
+                    else if(mc==MODE_TRANSMIT_LAST_COMMAND)mc18_extra_cs++;
+                    else mc2_extra_cs++;
+                    transaction.valid=false;
+                }
+            }
+        }
         else if (state == BM_RT_TO_BC_DATA)
         {
             data_diag_poll(now_us);
@@ -2181,7 +2589,12 @@ int main(void)
                 transaction.rt_address == BROADCAST_ADDRESS &&
                 transaction.data_count == transaction.word_count &&
                 !transaction.status_seen;
-            if(!broadcast_complete){
+            const unsigned mc=BUS_1553_CMD_WC(transaction.command);
+            const bool mode_silence=transaction.mode_status && (mc==MODE_RESET_RT||mc==MODE_SYNC||mc==MODE_SYNC_DATA||mc==MODE_SELF_TEST||mc==MODE_TRANSMIT_BIT) &&
+                transaction.rt_address!=TEST_RT_ADDRESS;
+            const bool mode_complete=state==BM_MODE_GUARD && (transaction.status_seen || mode_silence) && transaction.data_count>=transaction.word_count;
+            if(mode_complete)data_diag_snapshot();
+            if(!broadcast_complete && !mode_complete){
                 data_diag_timeout(state);
                 stats.timeout_errors++;
                 stats.sequence_errors++;
@@ -2194,7 +2607,7 @@ int main(void)
             finish_transaction(
                 &transaction,
                 &stats,
-                broadcast_complete
+                broadcast_complete || mode_complete
             );
 
 
@@ -2251,7 +2664,7 @@ int main(void)
                 printf(
                     "\n\n"
                     "========================================\n"
-                    "BM - RESULTADO BROADCAST / RT CONFIGURABLE / WC 1..32\n"
+                    "BM - RESULTADO MC3 MC19 BIT / MC1 MC17 SYNC / MC8 / MC18 / MC2 / BROADCAST\n"
                     "========================================\n\n"
                 );
 
@@ -2466,6 +2879,56 @@ int main(void)
                 printf("DATA mismatch de patron: %lu\n\n", (unsigned long)test_pattern_errors);
                 printf("\n--- RESULTADO ENSAYO BROADCAST ---\nRespuestas validas: %u/%u\nSilencios esperados OK: %u/%u\nResultados conformes: %u/%u\n",test_reply_ok,EXPECTED_REPLIES,test_silence_ok,EXPECTED_FOREIGN,test_passes,TEST_TRANSACTIONS);
                 printf("Broadcast observados: %u/%u\nBroadcast validos sin STATUS: %u/%u\nBroadcast DATA observados: %u\nBroadcast STATUS inesperados: %u\n",broadcast_seen,EXPECTED_BROADCAST,broadcast_ok,EXPECTED_BROADCAST,broadcast_words,broadcast_status);
+                printf("MC2 observados: %u/%u\nMC2 correctos: %u/%u\nMC2 BCR=0 correctos: %u\nMC2 BCR=1 correctos: %u\nMC2 STATUS faltantes: %u\nMC2 DATA inesperados: %u\nMC2 CMD/STATUS extra: %u\n",
+                       mc2_seen,EXPECTED_MC2,mc2_ok,EXPECTED_MC2,mc2_bcr0,mc2_bcr1,mc2_missing,mc2_extra_data,mc2_extra_cs);
+                printf("MC18 observados: %u/%u\nMC18 correctos: %u/%u\nMC18 BCR=0 correctos: %u\nMC18 BCR=1 correctos: %u\nMC18 DATA recibidos: %u\nMC18 STATUS faltantes: %u\nMC18 DATA faltantes: %u\nMC18 DATA inesperados: %u\nMC18 LAST mismatch: %u\nMC18 CMD/STATUS extra: %u\n",
+                       mc18_seen,EXPECTED_MC18,mc18_ok,EXPECTED_MC18,mc18_bcr0,mc18_bcr1,mc18_data_words,mc18_missing,mc18_missing_data,mc18_extra_data,mc18_last_mismatch,mc18_extra_cs);
+                printf("MC8 observados: %u/%u\nMC8 correctos: %u/%u\nMC8 individuales OK: %u/4\nMC8 broadcast OK: %u/3\nMC8 ajenos OK: %u/2\nMC8 STATUS faltantes: %u\nMC8 STATUS inesperados: %u\nMC8 DATA inesperados: %u\nMC8 CMD/STATUS extra: %u\n",
+                       mc8_seen,EXPECTED_MC8,mc8_ok,EXPECTED_MC8,mc8_individual_ok,mc8_broadcast_ok,mc8_foreign_ok,
+                       mc8_missing,mc8_unexpected_status,mc8_extra_data,mc8_extra_cs);
+                printf("SYNC lecturas OK: %u/%u\n",probes_ok,EXPECTED_PROBES);
+                printf("MC1 observados: %u/%u\nMC1 correctos: %u/%u\nMC1 individuales OK: %u/2\nMC1 broadcast OK: %u/2\nMC1 ajenos OK: %u/2\nMC1 STATUS faltantes: %u\nMC1 STATUS inesperados: %u\nMC1 DATA inesperados: %u\nMC1 CMD/STATUS extra: %u\n",
+                       mc1_seen,EXPECTED_MC1,mc1_ok,EXPECTED_MC1,mc1_individual_ok,mc1_broadcast_ok,mc1_foreign_ok,
+                       mc1_missing,mc1_unexpected_status,mc1_extra_data,mc1_extra_cs);
+                printf("MC17 observados: %u/%u\nMC17 correctos: %u/%u\nMC17 individuales OK: %u/2\nMC17 broadcast OK: %u/2\nMC17 ajenos OK: %u/2\nMC17 STATUS faltantes: %u\nMC17 STATUS inesperados: %u\nMC17 CMD/STATUS extra: %u\nMC17 DATA observados: %u\nMC17 DATA faltantes: %u\nMC17 DATA inesperados: %u\nMC17 DATA incorrectos: %u\n",
+                       mc17_seen,EXPECTED_MC17,mc17_ok,EXPECTED_MC17,mc17_individual_ok,mc17_broadcast_ok,mc17_foreign_ok,
+                       mc17_missing,mc17_unexpected_status,mc17_extra_cs,mc17_words,mc17_missing_data,mc17_extra_data,mc17_wrong_data);
+                printf("MC3 observados: %u/%u\nMC3 correctos: %u/%u\nMC3 individuales OK: %u/3\nMC3 broadcast OK: %u/2\nMC3 ajenos OK: %u/2\nMC3 STATUS faltantes: %u\nMC3 STATUS inesperados: %u\nMC3 DATA inesperados: %u\nMC3 CMD/STATUS extra: %u\n",
+                       mc3_seen,EXPECTED_MC3,mc3_ok,EXPECTED_MC3,mc3_individual_ok,mc3_broadcast_ok,mc3_foreign_ok,mc3_missing,mc3_unexpected_status,mc3_extra_data,mc3_extra_cs);
+                printf("MC19 observados: %u/%u\nMC19 correctos: %u/%u\nMC19 individuales OK: %u/12\nMC19 ajenos OK: %u/2\nMC19 STATUS faltantes: %u\nMC19 STATUS inesperados: %u\nMC19 DATA recibidos: %u\nMC19 DATA faltantes: %u\nMC19 DATA inesperados: %u\nMC19 BIT mismatch: %u\nMC19 CMD/STATUS extra: %u\n",
+                       mc19_seen,EXPECTED_MC19,mc19_ok,EXPECTED_MC19,mc19_individual_ok,mc19_foreign_ok,mc19_missing,mc19_unexpected_status,mc19_words,mc19_missing_data,mc19_extra_data,mc19_wrong_bit,mc19_extra_cs);
+                for(unsigned i=0;i<saved_count;i++){
+                    const mil1553_transaction_t *t=&saved_diag[i].transaction;
+                    if(!t->mode_status){
+                        uint16_t expected_probe[3];
+                        if(sync_probe_expected(t->index,expected_probe))
+                            printf("SYNC PROBE TX %lu | REF=0x%04X | GEN=%u | MC=%u | %s\n",
+                                   (unsigned long)t->index,(unsigned)t->data[0],(unsigned)t->data[1],(unsigned)t->data[2],
+                                   test_verdict[t->index-1u]?"OK":"BAD");
+                        continue;
+                    }
+                    bool pass=t->index>=1u && t->index<=TEST_TRANSACTIONS && test_verdict[t->index-1u];
+                    if(BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_LAST_COMMAND)
+                        printf("MC18 TX %lu | SA=%u | CMD=0x%04X | STATUS=0x%04X | BCR=%u | DATA=%u | LAST=0x%04X | %s\n",
+                               (unsigned long)t->index,(unsigned)t->subaddress,(unsigned)t->command,(unsigned)t->status,
+                               (t->status&STATUS_BCR_MASK)?1u:0u,(unsigned)t->data_count,(unsigned)t->data[0],pass?"OK":"BAD");
+                    else if(BUS_1553_CMD_WC(t->command)==MODE_SYNC_DATA)
+                    printf("MC17 TX %lu | SA=%u | CMD=0x%04X | STATUS=0x%04X | BCR=%u | DATA=%u | VALUE=0x%04X | %s\n",
+                           (unsigned long)t->index,(unsigned)t->subaddress,(unsigned)t->command,(unsigned)t->status,
+                           (t->status&STATUS_BCR_MASK)?1u:0u,(unsigned)t->data_count,(unsigned)t->data[0],pass?"OK":"BAD");
+                    else if(BUS_1553_CMD_WC(t->command)==MODE_TRANSMIT_BIT)
+                        printf("MC19 TX %lu | SA=%u | CMD=0x%04X | STATUS=0x%04X | BCR=%u | DATA=%u | BIT=0x%04X | %s\n",
+                               (unsigned long)t->index,(unsigned)t->subaddress,(unsigned)t->command,(unsigned)t->status,
+                               (t->status&STATUS_BCR_MASK)?1u:0u,(unsigned)t->data_count,(unsigned)t->data[0],pass?"OK":"BAD");
+                    else if(BUS_1553_CMD_WC(t->command)==MODE_RESET_RT || BUS_1553_CMD_WC(t->command)==MODE_SYNC || BUS_1553_CMD_WC(t->command)==MODE_SELF_TEST)
+                    printf("MC%u TX %lu | SA=%u | CMD=0x%04X | STATUS=0x%04X | BCR=%u | DATA=%u | %s\n",
+                           (unsigned)BUS_1553_CMD_WC(t->command),(unsigned long)t->index,(unsigned)t->subaddress,(unsigned)t->command,(unsigned)t->status,
+                           (t->status&STATUS_BCR_MASK)?1u:0u,(unsigned)t->data_count,pass?"OK":"BAD");
+                    else
+                    printf("MC2 TX %lu | SA=%u | CMD=0x%04X | STATUS=0x%04X | BCR=%u | DATA=%u | %s\n",
+                           (unsigned long)t->index,(unsigned)t->subaddress,(unsigned)t->command,(unsigned)t->status,
+                           (t->status&STATUS_BCR_MASK)?1u:0u,(unsigned)t->data_count,pass?"OK":"BAD");
+                }
                 for(unsigned i=0;i<TEST_TRANSACTIONS;i++)
                     printf("ENSAYO TX %u: %s\n",i+1u,test_verdict[i]?"OK":"BAD");
                 signature_print();
